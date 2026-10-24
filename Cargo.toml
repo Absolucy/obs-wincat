@@ -1,0 +1,11 @@
+[package]
+name = "obs-wincat"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+authors = ["Lucy <lucy@absolucy.moe>"]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
