@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 mod capture;
+mod formats;
+mod screencast;
+mod stream;
 mod windows;
 
 pub use capture::Capture;

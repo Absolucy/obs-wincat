@@ -38,7 +38,7 @@ windows ={ version = "0.62", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-pipewire = "0.10.1"
+pipewire = { version = "0.10.1", features = ["v0_3_65"] }
 wayland-client = "0.31.15"
 wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }
 

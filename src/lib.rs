@@ -26,6 +26,12 @@ use std::ffi::{CString, c_int};
 	reason = "u32 in the linux bindgen output, i32 in the bundled windows bindings"
 )]
 pub(crate) const LOG_WARNING: c_int = libobs::LOG_WARNING as c_int;
+#[cfg(target_os = "linux")]
+#[allow(
+	clippy::unnecessary_cast,
+	reason = "u32 in the linux bindgen output, i32 in the bundled windows bindings"
+)]
+pub(crate) const LOG_INFO: c_int = libobs::LOG_INFO as c_int;
 
 // libobs insists on handing us this, but nothing here needs it (no locale
 // lookups)
