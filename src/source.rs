@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 use crate::{
-	GraphicsContext,
-	capture::Capture,
-	obs_log,
+	GraphicsContext, LOG_WARNING, obs_log,
+	platform::{Capture, WindowId, list_windows},
 	script::{self, DEFAULT_SCRIPT, Selector},
 };
 use libobs::{
-	LOG_WARNING, OBS_SOURCE_CUSTOM_DRAW, OBS_SOURCE_SRGB, OBS_SOURCE_VIDEO, gs_color_space,
+	OBS_SOURCE_CUSTOM_DRAW, OBS_SOURCE_SRGB, OBS_SOURCE_VIDEO, gs_color_space,
 	gs_color_space_GS_CS_SRGB, gs_effect_t, obs_data_get_bool, obs_data_get_string,
 	obs_data_set_default_bool, obs_data_set_default_string, obs_data_t,
 	obs_icon_type_OBS_ICON_TYPE_WINDOW_CAPTURE, obs_properties_add_bool, obs_properties_add_text,
@@ -15,7 +14,6 @@ use libobs::{
 	obs_source_type_OBS_SOURCE_TYPE_INPUT, obs_text_info_type_OBS_TEXT_INFO_ERROR,
 	obs_text_type_OBS_TEXT_INFO, obs_text_type_OBS_TEXT_MULTILINE,
 };
-use libobs_window_helper::{WindowSearchMode, get_all_windows};
 use parking_lot::Mutex;
 use std::{
 	ffi::{CStr, CString, c_char, c_void},
@@ -27,7 +25,6 @@ use std::{
 	thread::{self, JoinHandle},
 	time::{Duration, Instant},
 };
-use windows::Win32::Foundation::HWND;
 
 const SEARCH_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -72,9 +69,9 @@ struct State {
 	cursor: bool,
 	client_area: bool,
 	capture: Option<Capture>,
-	// a window WGC refused once, so the search doesn't retry (and log) it every
-	// second
-	failed_window: Option<HWND>,
+	// a window the capture refused once, so the search doesn't retry (and log)
+	// it every second
+	failed_window: Option<WindowId>,
 	next_search: Instant,
 }
 
@@ -122,7 +119,7 @@ impl Source {
 		let _graphics = GraphicsContext::enter();
 		let mut state = self.state.lock();
 		if let Some(capture) = &mut state.capture
-			&& !(capture.window_visible() && capture.poll())
+			&& !capture.poll()
 		{
 			state.capture = None;
 		}
@@ -151,19 +148,18 @@ impl Source {
 
 	fn finish_search(&self, state: &mut State, result: thread::Result<SearchResult>) {
 		match result {
-			Ok(Ok(Some(hwnd))) => {
-				let hwnd = HWND(hwnd as _);
-				if state.failed_window == Some(hwnd) {
+			Ok(Ok(Some(window))) => {
+				if state.failed_window.as_ref() == Some(&window) {
 					return;
 				}
-				match Capture::new(hwnd, state.cursor, state.client_area) {
+				match Capture::new(&window, state.cursor, state.client_area) {
 					Ok(capture) => state.capture = Some(capture),
 					Err(err) => {
 						obs_log(
 							LOG_WARNING,
 							&format!("could not capture the picked window: {err}"),
 						);
-						state.failed_window = Some(hwnd);
+						state.failed_window = Some(window);
 					}
 				}
 			}
@@ -196,19 +192,16 @@ enum SearchError {
 	Script(mlua::Error),
 }
 
-// HWND isn't Send, so the window comes back as a plain integer
-type SearchResult = Result<Option<usize>, SearchError>;
+type SearchResult = Result<Option<WindowId>, SearchError>;
 
-// runs on its own thread: listing reads every process's command line and exe
-// version info, which measured ~10 ms for 27 windows and would stall rendering
-// once a second
+// runs on its own thread, listing windows is too slow to do once a second on
+// the render thread
 fn find_window(selector: &Selector) -> SearchResult {
-	let windows = get_all_windows(WindowSearchMode::ExcludeMinimized)
-		.map_err(|err| SearchError::List(err.to_string()))?;
+	let mut windows = list_windows().map_err(SearchError::List)?;
 	let target = selector
 		.find_target(&windows)
 		.map_err(SearchError::Script)?;
-	Ok(target.map(|hwnd| hwnd.0 as usize))
+	Ok(target.map(|index| windows.swap_remove(index).id))
 }
 
 unsafe fn source<'a>(data: *mut c_void) -> &'a Source {
@@ -273,6 +266,8 @@ unsafe extern "C" fn get_properties(data: *mut c_void) -> *mut obs_properties_t 
 			obs_text_type_OBS_TEXT_MULTILINE,
 		);
 		obs_properties_add_bool(props, c"cursor".as_ptr(), c"Capture Cursor".as_ptr());
+		// kwin's screencast always includes the window decorations
+		#[cfg(windows)]
 		obs_properties_add_bool(props, c"client_area".as_ptr(), c"Client Area".as_ptr());
 		// data is null when obs asks for the properties of the source type
 		// rather than a source

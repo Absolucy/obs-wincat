@@ -11,10 +11,12 @@ crate-type = ["cdylib"]
 
 [dependencies]
 libobs = "5.0.1"
-libobs-window-helper = "0.4"
 mlua = { version = "0.12", features = ["luau", "send"] }
 parking_lot = "0.13.0"
-windows = { version = "0.62", features = [
+
+[target.'cfg(windows)'.dependencies]
+libobs-window-helper = "0.4"
+windows ={ version = "0.62", features = [
 	"Foundation",
 	"Foundation_Metadata",
 	"Graphics",
@@ -34,6 +36,11 @@ windows = { version = "0.62", features = [
 	"Win32_System_WinRT_Graphics_Capture",
 	"Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+pipewire = "0.10.1"
+wayland-client = "0.31.15"
+wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }
 
 # debt: mlua-sys 0.13.0 only accepts luau bytecode <= v11, but luau0-src 0.22.1 emits v13, so every
 # chunk gets mistaken for text and Lua::new() panics. drop this pin once mlua-sys catches up.

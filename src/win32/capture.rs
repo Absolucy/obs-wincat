@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
-use crate::{GraphicsContext, obs_log};
+use super::WindowId;
+use crate::{GraphicsContext, LOG_WARNING, obs_log};
 use libobs::{
-	LOG_WARNING, gs_blend_function, gs_blend_state_pop, gs_blend_state_push,
-	gs_blend_type_GS_BLEND_INVSRCALPHA, gs_blend_type_GS_BLEND_ONE, gs_color_format_GS_BGRA,
-	gs_color_format_GS_RGBA16F, gs_color_space, gs_color_space_GS_CS_709_EXTENDED,
-	gs_color_space_GS_CS_709_SCRGB, gs_color_space_GS_CS_SRGB, gs_color_space_GS_CS_SRGB_16F,
-	gs_device_loss, gs_draw_sprite, gs_effect_get_param_by_name, gs_effect_get_technique,
-	gs_effect_set_float, gs_effect_set_texture_srgb, gs_enable_framebuffer_srgb,
-	gs_framebuffer_srgb_enabled, gs_get_color_space, gs_get_device_obj, gs_is_monitor_hdr,
-	gs_register_loss_callbacks, gs_technique_begin, gs_technique_begin_pass, gs_technique_end,
-	gs_technique_end_pass, gs_texture_create, gs_texture_destroy, gs_texture_get_obj, gs_texture_t,
+	gs_blend_function, gs_blend_state_pop, gs_blend_state_push, gs_blend_type_GS_BLEND_INVSRCALPHA,
+	gs_blend_type_GS_BLEND_ONE, gs_color_format_GS_BGRA, gs_color_format_GS_RGBA16F,
+	gs_color_space, gs_color_space_GS_CS_709_EXTENDED, gs_color_space_GS_CS_709_SCRGB,
+	gs_color_space_GS_CS_SRGB, gs_color_space_GS_CS_SRGB_16F, gs_device_loss, gs_draw_sprite,
+	gs_effect_get_param_by_name, gs_effect_get_technique, gs_effect_set_float,
+	gs_effect_set_texture_srgb, gs_enable_framebuffer_srgb, gs_framebuffer_srgb_enabled,
+	gs_get_color_space, gs_get_device_obj, gs_is_monitor_hdr, gs_register_loss_callbacks,
+	gs_technique_begin, gs_technique_begin_pass, gs_technique_end, gs_technique_end_pass,
+	gs_texture_create, gs_texture_destroy, gs_texture_get_obj, gs_texture_t,
 	gs_unregister_loss_callbacks, obs_base_effect_OBS_EFFECT_DEFAULT, obs_get_base_effect,
 	obs_get_video_sdr_white_level,
 };
@@ -71,7 +72,8 @@ pub struct Capture {
 }
 
 impl Capture {
-	pub fn new(hwnd: HWND, cursor: bool, client_area: bool) -> Result<Self> {
+	pub fn new(window: &WindowId, cursor: bool, client_area: bool) -> Result<Self> {
+		let hwnd = HWND(*window as _);
 		let _graphics = GraphicsContext::enter();
 		let d3d = obs_d3d_device();
 		let device =
@@ -132,17 +134,16 @@ impl Capture {
 		})
 	}
 
-	// hidden counts as gone: byond's "your game is starting" splash gets hidden
-	// rather than destroyed when the game opens, and capturing it would freeze
-	// on the splash forever
-	pub fn window_visible(&self) -> bool {
-		unsafe { IsWindowVisible(self.hwnd) }.as_bool()
-	}
-
 	/// Copies the newest frame into the texture. Returns false if this capture
 	/// needs rebuilding.
 	pub fn poll(&mut self) -> bool {
 		if self.device_lost.load(Ordering::Acquire) {
+			return false;
+		}
+		// hidden counts as gone: byond's "your game is starting" splash gets
+		// hidden rather than destroyed when the game opens, and capturing it
+		// would freeze on the splash forever
+		if !unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
 			return false;
 		}
 		let _graphics = GraphicsContext::enter();

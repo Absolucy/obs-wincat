@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-use libobs_window_helper::WindowInfo;
+use crate::platform::WindowId;
 use mlua::{Error, Function, Lua, Result, Value, VmState};
 use parking_lot::Mutex;
 use std::{
@@ -7,7 +7,18 @@ use std::{
 	sync::Arc,
 	time::{Duration, Instant},
 };
-use windows::Win32::Foundation::HWND;
+
+/// What a script gets to see about a window, filled in by the platform's
+/// window list.
+pub struct Window {
+	pub id: WindowId,
+	pub title: Option<String>,
+	pub class: Option<String>,
+	pub path: Option<String>,
+	pub pid: u32,
+	pub product: Option<String>,
+	pub cmdline: Option<String>,
+}
 
 pub const DEFAULT_SCRIPT: &str = r#"function pick(w)
 	return w.exe == "notepad.exe"
@@ -52,25 +63,27 @@ pub fn compile(source: &str) -> Result<Selector> {
 }
 
 impl Selector {
-	/// Calls `pick` on each window in order and returns the first one it says
-	/// yes to.
-	pub fn find_target(&self, windows: &[WindowInfo]) -> Result<Option<HWND>> {
+	/// Calls `pick` on each window in order and returns the index of the first
+	/// one it says yes to.
+	pub fn find_target(&self, windows: &[Window]) -> Result<Option<usize>> {
 		*self.deadline.lock() = Instant::now() + TIME_LIMIT;
-		for window in windows {
-			let exe = Path::new(&window.full_exe)
-				.file_name()
+		for (index, window) in windows.iter().enumerate() {
+			let exe = window
+				.path
+				.as_deref()
+				.and_then(|path| Path::new(path).file_name())
 				.map(|name| name.to_string_lossy());
 			let table = self.lua.create_table()?;
 			table.set("title", window.title.as_deref())?;
 			table.set("class", window.class.as_deref())?;
 			table.set("exe", exe.as_deref())?;
-			table.set("path", window.full_exe.as_str())?;
+			table.set("path", window.path.as_deref())?;
 			table.set("pid", window.pid)?;
-			table.set("product", window.product_name.as_deref())?;
-			table.set("cmdline", window.cmd_line.as_deref())?;
+			table.set("product", window.product.as_deref())?;
+			table.set("cmdline", window.cmdline.as_deref())?;
 			match self.pick.call::<Value>(table)? {
 				Value::Nil | Value::Boolean(false) => {}
-				_ => return Ok(Some(window.handle)),
+				_ => return Ok(Some(index)),
 			}
 		}
 		Ok(None)
@@ -81,19 +94,15 @@ impl Selector {
 mod tests {
 	use super::*;
 
-	fn window(handle: usize, exe: &str, title: &str) -> WindowInfo {
-		WindowInfo {
-			full_exe: format!(r"C:\Apps\{exe}"),
-			obs_id: String::new(),
-			handle: HWND(handle as _),
-			pid: 1,
+	fn window(exe: &str, title: &str) -> Window {
+		Window {
+			id: WindowId::default(),
 			title: Some(title.to_owned()),
 			class: None,
-			product_name: None,
-			monitor: None,
-			intersects: None,
-			cmd_line: None,
-			is_game: false,
+			path: Some(format!("/apps/{exe}")),
+			pid: 1,
+			product: None,
+			cmdline: None,
 		}
 	}
 
@@ -101,26 +110,23 @@ mod tests {
 	fn picks_first_match() {
 		let selector = compile(r#"function pick(w) return w.exe == "a.exe" end"#).unwrap();
 		let windows = [
-			window(1, "b.exe", "x"),
-			window(2, "a.exe", "y"),
-			window(3, "a.exe", "z"),
+			window("b.exe", "x"),
+			window("a.exe", "y"),
+			window("a.exe", "z"),
 		];
-		assert_eq!(selector.find_target(&windows).unwrap(), Some(HWND(2 as _)));
+		assert_eq!(selector.find_target(&windows).unwrap(), Some(1));
 	}
 
 	#[test]
 	fn no_match_is_none() {
 		let selector = compile(r#"function pick(w) return w.title == "nope" end"#).unwrap();
-		assert_eq!(
-			selector.find_target(&[window(1, "a.exe", "x")]).unwrap(),
-			None
-		);
+		assert_eq!(selector.find_target(&[window("a.exe", "x")]).unwrap(), None);
 	}
 
 	#[test]
 	fn infinite_loop_times_out() {
 		let selector = compile("function pick(w) while true do end end").unwrap();
-		assert!(selector.find_target(&[window(1, "a.exe", "x")]).is_err());
+		assert!(selector.find_target(&[window("a.exe", "x")]).is_err());
 	}
 
 	#[test]
