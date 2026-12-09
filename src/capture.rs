@@ -20,6 +20,7 @@ use std::{
 		Once, OnceLock,
 		atomic::{AtomicBool, Ordering},
 	},
+	thread,
 };
 use windows::{
 	Foundation::Metadata::ApiInformation,
@@ -306,9 +307,15 @@ impl Capture {
 
 impl Drop for Capture {
 	fn drop(&mut self) {
-		// best effort, the session dies with its last reference anyway
-		self.session.Close().ok();
-		self.pool.Close().ok();
+		// Close is an rpc to the capture service, and when dreamseeker exits it
+		// can just never come back. we're usually under the graphics lock here,
+		// so it gets a throwaway thread instead of freezing all of obs
+		let session = self.session.clone();
+		let pool = self.pool.clone();
+		thread::spawn(move || {
+			session.Close().ok();
+			pool.Close().ok();
+		});
 		let _graphics = GraphicsContext::enter();
 		unsafe {
 			gs_unregister_loss_callbacks(
